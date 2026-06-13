@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vite/
+
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.tsbuildinfo
+
+backend/data/
+
+.env
+.env.local
+*.log
