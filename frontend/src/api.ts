@@ -1,4 +1,17 @@
-import type { Artifacts, ClaimAudit, Coach, Dashboard, ImportResponse, ProofCard } from "./types";
+import type {
+  Artifacts,
+  ClaimAudit,
+  Coach,
+  Dashboard,
+  DatasetStudio,
+  ImportResponse,
+  JobFit,
+  MLBatchScore,
+  MLScore,
+  ProofLabel,
+  ProofCard,
+  TrainModelResult
+} from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
@@ -51,5 +64,31 @@ export const api = {
     request<Coach>("/api/coach", {
       method: "POST",
       body: JSON.stringify({ cards, target_role: targetRole })
+    }),
+  jobFit: (jobDescription: string, cards?: ProofCard[]) =>
+    request<JobFit>("/api/job-fit", {
+      method: "POST",
+      body: JSON.stringify({ job_description: jobDescription, cards })
+    }),
+  mlScore: (text: string) =>
+    request<MLScore>("/api/ml/score", {
+      method: "POST",
+      body: JSON.stringify({ text })
+    }),
+  mlCards: (cards?: ProofCard[]) =>
+    request<MLBatchScore>("/api/ml/cards", {
+      method: "POST",
+      body: JSON.stringify({ cards })
+    }),
+  saveLabel: (payload: { card_id?: number | null; raw_text: string; label: string; note?: string | null }) =>
+    request<{ label: ProofLabel }>("/api/labels", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+  dataset: () => request<DatasetStudio>("/api/dataset"),
+  trainMlModel: (epochs = 160, includeSynthetic = true) =>
+    request<TrainModelResult>("/api/ml/train", {
+      method: "POST",
+      body: JSON.stringify({ epochs, include_synthetic: includeSynthetic })
     })
 };

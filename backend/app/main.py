@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from .database import clear_cards, init_db, list_cards, save_cards
-from .engine import audit_claim_against_cards, coach, import_logs, next_actions, proof_health, role_mix, skill_map, top_tools
+from .database import clear_cards, init_db, list_cards, list_labels, save_cards, save_label
+from .engine import audit_claim_against_cards, coach, import_logs, job_fit_gap, next_actions, proof_health, role_mix, skill_map, top_tools
+from .ml_engine import dataset_studio, normalize_feedback_label, score_cards, score_text, train_from_labels
 from .schemas import (
     ArtifactRequest,
     ArtifactResponse,
@@ -15,8 +16,19 @@ from .schemas import (
     DashboardResponse,
     ImportLogsRequest,
     ImportLogsResponse,
+    JobFitRequest,
+    JobFitResponse,
+    MLBatchScoreRequest,
+    MLBatchScoreResponse,
+    MLScoreRequest,
+    MLScoreResponse,
     SaveCardsRequest,
     SaveCardsResponse,
+    SaveLabelRequest,
+    SaveLabelResponse,
+    DatasetStudioResponse,
+    TrainModelRequest,
+    TrainModelResponse,
 )
 
 
@@ -64,6 +76,22 @@ def delete_cards() -> dict[str, int]:
     return {"deleted": 1}
 
 
+@app.post("/api/labels", response_model=SaveLabelResponse)
+def create_label(payload: SaveLabelRequest) -> SaveLabelResponse:
+    normalized = normalize_feedback_label(payload.label)
+    if normalized is None:
+        raise HTTPException(status_code=400, detail="Unknown feedback label.")
+    if not payload.raw_text.strip():
+        raise HTTPException(status_code=400, detail="Feedback label needs source text.")
+    label = save_label(payload.card_id, payload.raw_text.strip(), normalized, payload.note)
+    return SaveLabelResponse(label=label)
+
+
+@app.get("/api/dataset", response_model=DatasetStudioResponse)
+def dataset() -> DatasetStudioResponse:
+    return dataset_studio(list_labels())
+
+
 @app.post("/api/claim-audit", response_model=ClaimAuditResponse)
 def claim_audit(payload: ClaimAuditRequest) -> ClaimAuditResponse:
     cards = payload.cards if payload.cards is not None else list_cards()
@@ -87,6 +115,31 @@ def artifacts(payload: ArtifactRequest) -> ArtifactResponse:
 def proof_coach(payload: CoachRequest) -> CoachResponse:
     cards = payload.cards if payload.cards is not None else list_cards()
     return CoachResponse(**coach(cards, payload.target_role))
+
+
+@app.post("/api/job-fit", response_model=JobFitResponse)
+def job_fit(payload: JobFitRequest) -> JobFitResponse:
+    cards = payload.cards if payload.cards is not None else list_cards()
+    return JobFitResponse(**job_fit_gap(payload.job_description, cards))
+
+
+@app.post("/api/ml/score", response_model=MLScoreResponse)
+def ml_score(payload: MLScoreRequest) -> MLScoreResponse:
+    return score_text(payload.text)
+
+
+@app.post("/api/ml/cards", response_model=MLBatchScoreResponse)
+def ml_card_scores(payload: MLBatchScoreRequest) -> MLBatchScoreResponse:
+    cards = payload.cards if payload.cards is not None else list_cards()
+    return score_cards(cards)
+
+
+@app.post("/api/ml/train", response_model=TrainModelResponse)
+def train_ml_model(payload: TrainModelRequest) -> TrainModelResponse:
+    try:
+        return train_from_labels(list_labels(), epochs=payload.epochs, include_synthetic=payload.include_synthetic)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/dashboard", response_model=DashboardResponse)

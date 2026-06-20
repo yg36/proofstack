@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import datetime
 import re
 
-from .schemas import ProofCard, SkillScore, StarStory
+from .schemas import JobFitEvidence, JobFitGap, ProofCard, SkillScore, StarStory
 
 
 SKILLS: dict[str, dict[str, object]] = {
@@ -122,6 +122,61 @@ ROLE_PROFILES: dict[str, dict[str, tuple[str, ...]]] = {
         "skills": ("Problem Solving", "Ownership", "Collaboration", "Communication", "Execution", "Technical Learning"),
         "tools": ("React", "Python", "FastAPI", "SQLite", "TypeScript"),
     },
+}
+
+EXTRA_JOB_TOOLS: dict[str, tuple[str, ...]] = {
+    "SQL": ("sql", "mysql", "postgres", "postgresql", "database query"),
+    "Git": ("git", "github", "version control", "pull request", "merge request"),
+    "Docker": ("docker", "container", "containerized"),
+    "AWS": ("aws", "s3", "lambda", "ec2", "cloudwatch"),
+    "Node.js": ("node", "node.js", "express"),
+    "LLM": ("llm", "large language model", "chatgpt", "openai", "gemini"),
+    "RAG": ("rag", "retrieval augmented", "retrieval-augmented", "vector database"),
+    "scikit-learn": ("scikit", "sklearn", "scikit-learn"),
+}
+
+JOB_STOPWORDS = {
+    "about",
+    "above",
+    "across",
+    "after",
+    "also",
+    "and",
+    "are",
+    "based",
+    "but",
+    "can",
+    "candidate",
+    "company",
+    "day",
+    "description",
+    "experience",
+    "for",
+    "from",
+    "have",
+    "including",
+    "into",
+    "job",
+    "looking",
+    "must",
+    "our",
+    "requirements",
+    "responsibilities",
+    "role",
+    "should",
+    "skill",
+    "skills",
+    "team",
+    "that",
+    "the",
+    "their",
+    "this",
+    "with",
+    "work",
+    "working",
+    "will",
+    "you",
+    "your",
 }
 
 NOISE_PREFIXES = (
@@ -590,6 +645,229 @@ def role_fit(cards: list[ProofCard], target_role: str = "early-career product bu
             }
         )
     return sorted(rows, key=lambda row: float(row["fit_score"]), reverse=True)[:4]
+
+
+def job_keywords(text: str, limit: int = 12) -> list[str]:
+    words = re.findall(r"[a-zA-Z][a-zA-Z+#.-]{2,}", clean_text(text).lower())
+    counts = Counter(word for word in words if word not in JOB_STOPWORDS and len(word) >= 3)
+    return [word for word, _ in counts.most_common(limit)]
+
+
+def job_tools(text: str) -> list[str]:
+    lowered = clean_text(text).lower()
+    tools = detect_tools(text)
+    for tool, keywords in EXTRA_JOB_TOOLS.items():
+        if tool not in tools and any(keyword in lowered for keyword in keywords):
+            tools.append(tool)
+    return tools[:10]
+
+
+def detect_job_role(job_description: str, required_tools: list[str]) -> str:
+    lowered = clean_text(job_description).lower()
+    tool_set = {tool.lower() for tool in required_tools}
+    if {"react", "typescript", "javascript"}.intersection(tool_set) and {"python", "fastapi", "django", "sql"}.intersection(tool_set):
+        return "Full-Stack Developer"
+    if any(term in lowered for term in ("machine learning", "ml engineer", "pytorch", "model training", "rag", "llm")):
+        return "AI/ML Builder"
+    if any(term in lowered for term in ("frontend", "front-end", "react", "ui developer", "web developer")):
+        return "Frontend Product Builder"
+    if any(term in lowered for term in ("data analyst", "analytics", "dashboard", "sql", "pandas")):
+        return "Data Product Analyst"
+    if any(term in lowered for term in ("backend", "api", "server", "database")):
+        return "Backend Developer"
+    first_line = next((line.strip(" -:") for line in clean_text(job_description).splitlines() if len(line.split()) >= 2), "")
+    return first_line[:48] or "Target Role"
+
+
+def requirement_action(requirement: str, kind: str) -> str:
+    if kind == "skill":
+        return f"Capture or build one proof card showing {requirement.lower()} with context, action, result, and a measurable signal."
+    if kind == "tool":
+        return f"Create one small implementation note using {requirement}, including what you built, one tradeoff, and the result."
+    return f"Add one evidence card that uses the role keyword '{requirement}' in a concrete project outcome."
+
+
+def _card_contains_tool(card: ProofCard, tool: str) -> bool:
+    lowered = card.raw_text.lower()
+    return tool in card.tools or tool.lower() in lowered
+
+
+def job_fit_gap(job_description: str, cards: list[ProofCard]) -> dict[str, object]:
+    cleaned = clean_text(job_description)
+    if not cleaned:
+        return {
+            "fit_score": 0.0,
+            "readiness_level": "Paste a job description",
+            "detected_role": "Target Role",
+            "required_skills": [],
+            "required_tools": [],
+            "keyword_signals": [],
+            "matched_evidence": [],
+            "missing_requirements": [],
+            "weak_claims": ["Paste a job description before checking fit."],
+            "tailored_resume_bullets": [],
+            "interview_focus": [],
+            "seven_day_sprint": ["Paste one job description and save at least three proof cards."],
+        }
+
+    required_skills = [skill.label for skill in score_skills(cleaned) if skill.score >= 0.34]
+    required_tools = job_tools(cleaned)
+    keywords = job_keywords(cleaned)
+    detected_role = detect_job_role(cleaned, required_tools)
+    required_skill_set = set(required_skills)
+    required_tool_set = set(required_tools)
+    keyword_set = set(keywords)
+
+    matched_evidence: list[JobFitEvidence] = []
+    for card in cards:
+        card_skill_labels = {skill.label for skill in card.skills}
+        card_words = set(job_keywords(card.raw_text, 30))
+        skill_hits = sorted(card_skill_labels.intersection(required_skill_set))
+        tool_hits = sorted(tool for tool in required_tools if _card_contains_tool(card, tool))
+        keyword_hits = sorted(card_words.intersection(keyword_set))[:5]
+
+        skill_score = len(skill_hits) / max(len(required_skill_set), 1)
+        tool_score = len(tool_hits) / max(len(required_tool_set), 1)
+        keyword_score = len(keyword_hits) / max(min(len(keyword_set), 8), 1)
+        quality_score = card.proof_strength / 100
+        match_score = round(skill_score * 42 + tool_score * 25 + keyword_score * 21 + quality_score * 12, 1)
+        signals = list(dict.fromkeys(skill_hits + tool_hits + keyword_hits))
+        if match_score >= 18 or signals:
+            matched_evidence.append(
+                JobFitEvidence(
+                    card_id=card.id,
+                    title=card.title,
+                    match_score=match_score,
+                    proof_strength=card.proof_strength,
+                    matched_signals=signals[:8],
+                    resume_bullet=card.resume_bullet,
+                )
+            )
+
+    matched_evidence.sort(key=lambda item: item.match_score, reverse=True)
+    strong_matches = [item for item in matched_evidence if item.match_score >= 52 and item.proof_strength >= 56]
+
+    missing_requirements: list[JobFitGap] = []
+    for skill in required_skills:
+        supporting = [card for card in cards if skill in {item.label for item in card.skills}]
+        strong_support = [card for card in supporting if card.proof_strength >= 56]
+        if not supporting:
+            missing_requirements.append(
+                JobFitGap(
+                    requirement=skill,
+                    kind="skill",
+                    severity="High",
+                    reason="No saved proof card clearly demonstrates this skill.",
+                    proof_action=requirement_action(skill, "skill"),
+                )
+            )
+        elif not strong_support:
+            missing_requirements.append(
+                JobFitGap(
+                    requirement=skill,
+                    kind="skill",
+                    severity="Medium",
+                    reason="The skill appears, but the proof is too thin for a job-specific claim.",
+                    proof_action=requirement_action(skill, "skill"),
+                )
+            )
+
+    for tool in required_tools:
+        supporting = [card for card in cards if _card_contains_tool(card, tool)]
+        strong_support = [card for card in supporting if card.proof_strength >= 56]
+        if not supporting:
+            missing_requirements.append(
+                JobFitGap(
+                    requirement=tool,
+                    kind="tool",
+                    severity="High",
+                    reason="No saved proof card uses this tool or stack signal.",
+                    proof_action=requirement_action(tool, "tool"),
+                )
+            )
+        elif not strong_support:
+            missing_requirements.append(
+                JobFitGap(
+                    requirement=tool,
+                    kind="tool",
+                    severity="Medium",
+                    reason="The tool appears, but the evidence lacks enough detail or result.",
+                    proof_action=requirement_action(tool, "tool"),
+                )
+            )
+
+    if not cards:
+        missing_requirements.append(
+            JobFitGap(
+                requirement="Proof library",
+                kind="evidence",
+                severity="High",
+                reason="No saved proof cards exist, so the job fit cannot be defended.",
+                proof_action="Import recent EODs, projects, GitHub notes, or internship updates before tailoring a resume.",
+            )
+        )
+
+    matched_skill_count = len({signal for evidence in matched_evidence for signal in evidence.matched_signals if signal in required_skill_set})
+    matched_tool_count = len({signal for evidence in matched_evidence for signal in evidence.matched_signals if signal in required_tool_set})
+    matched_keyword_count = len({signal for evidence in matched_evidence for signal in evidence.matched_signals if signal in keyword_set})
+    skill_coverage = matched_skill_count / max(len(required_skill_set), 1)
+    tool_coverage = matched_tool_count / max(len(required_tool_set), 1)
+    keyword_coverage = matched_keyword_count / max(min(len(keyword_set), 8), 1)
+    evidence_quality = sum(item.proof_strength for item in matched_evidence[:3]) / max(min(len(matched_evidence), 3), 1) / 100
+    fit_score = round(skill_coverage * 38 + tool_coverage * 26 + keyword_coverage * 14 + evidence_quality * 22, 1)
+
+    if fit_score >= 82:
+        fit_level = "Strong fit: tailor and apply"
+    elif fit_score >= 66:
+        fit_level = "Good fit: patch proof gaps first"
+    elif fit_score >= 42:
+        fit_level = "Possible fit: needs targeted proof"
+    elif fit_score > 0:
+        fit_level = "Weak fit: build evidence before applying"
+    else:
+        fit_level = "No defensible fit yet"
+
+    weak_claims: list[str] = []
+    for evidence in matched_evidence[:5]:
+        related = next((card for card in cards if card.id == evidence.card_id or card.title == evidence.title), None)
+        if related and related.missing_evidence:
+            weak_claims.append(f"{evidence.title} matches the role, but lacks {', '.join(related.missing_evidence)}.")
+    if len(strong_matches) < 2:
+        weak_claims.append("You need at least two strong role-matched examples before making a confident job-specific claim.")
+    for gap in missing_requirements[:3]:
+        weak_claims.append(f"Do not claim {gap.requirement} strongly yet: {gap.reason}")
+    weak_claims = list(dict.fromkeys(weak_claims))[:6]
+
+    tailored_bullets = [item.resume_bullet for item in matched_evidence[:5] if item.match_score >= 28]
+    interview_focus = [
+        f"Use '{item.title}' to prove {', '.join(item.matched_signals[:3]) or 'role fit'}; prepare the exact action, result, and metric."
+        for item in matched_evidence[:4]
+    ]
+    if not interview_focus:
+        interview_focus.append("Build or import stronger proof before preparing job-specific interview stories.")
+
+    sprint: list[str] = []
+    for gap in missing_requirements[:4]:
+        sprint.append(gap.proof_action)
+    if matched_evidence:
+        sprint.append("Upgrade the top matched card with one metric, one constraint, and one before-after result.")
+    sprint.append("Create one final resume version using only bullets linked to matched proof cards.")
+    sprint.append("Practice two interview stories from the matched evidence list and one story for the biggest gap.")
+
+    return {
+        "fit_score": fit_score,
+        "readiness_level": fit_level,
+        "detected_role": detected_role,
+        "required_skills": required_skills[:8],
+        "required_tools": required_tools[:10],
+        "keyword_signals": keywords[:12],
+        "matched_evidence": matched_evidence[:8],
+        "missing_requirements": missing_requirements[:10],
+        "weak_claims": weak_claims,
+        "tailored_resume_bullets": tailored_bullets[:6],
+        "interview_focus": interview_focus[:6],
+        "seven_day_sprint": list(dict.fromkeys(sprint))[:7],
+    }
 
 
 def evidence_backlog(cards: list[ProofCard]) -> list[str]:

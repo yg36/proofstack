@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   ArrowRight,
   BarChart3,
@@ -34,9 +34,9 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "./api";
-import type { Artifacts, ClaimAudit, Coach, ImportResponse, ProofCard } from "./types";
+import type { Artifacts, ClaimAudit, Coach, ImportResponse, JobFit, MLBatchScore, MLScore, ProofCard } from "./types";
 
-type View = "command" | "import" | "cards" | "coach" | "audit" | "artifacts";
+type View = "command" | "import" | "cards" | "coach" | "jobfit" | "ml" | "dataset" | "audit" | "artifacts";
 
 const sampleLog = `Date: 10-06-2026
 Implemented a new dashboard flow using React and Tailwind, fixed responsiveness issues across key user screens, and improved handoff clarity for the team.
@@ -49,6 +49,14 @@ Improved the model architecture and compared training behavior across iterations
 Date: 18-05-2026
 Built a contextual recommendation prototype in Python, designed intent extraction, and added fallback handling to avoid empty recommendation results.
 Presented implementation details during a project review and collected feedback for the next iteration.`;
+
+const sampleJobDescription = `Full-stack developer internship
+Responsibilities:
+- Build responsive React interfaces and reusable frontend components
+- Develop Python or FastAPI services backed by SQL workflows
+- Debug product issues, document handoffs, and collaborate with teammates
+- Turn ambiguous product requirements into shipped user-facing improvements
+- Communicate tradeoffs clearly during reviews`;
 
 const siteNav = [
   { label: "Product", id: "product" },
@@ -63,6 +71,9 @@ const navItems: Array<{ id: View; label: string; icon: LucideIcon }> = [
   { id: "import", label: "Import Logs", icon: Upload },
   { id: "cards", label: "Proof Cards", icon: Layers3 },
   { id: "coach", label: "Coach", icon: BookOpenCheck },
+  { id: "jobfit", label: "Job Fit", icon: Target },
+  { id: "ml", label: "ML Lab", icon: Brain },
+  { id: "dataset", label: "Dataset", icon: Database },
   { id: "audit", label: "Claim Audit", icon: SearchCheck },
   { id: "artifacts", label: "Artifacts", icon: FileText }
 ];
@@ -122,6 +133,8 @@ const useCases = [
   "Creators documenting learning journeys with useful outcomes"
 ];
 
+const feedbackLabels = ["Strong", "Usable", "Needs detail", "Vague", "Wrong extraction"];
+
 const stackCards: Array<{ title: string; items: string[]; icon: LucideIcon }> = [
   {
     title: "React product UI",
@@ -130,7 +143,7 @@ const stackCards: Array<{ title: string; items: string[]; icon: LucideIcon }> = 
   },
   {
     title: "Python intelligence layer",
-    items: ["FastAPI service", "Pydantic contracts", "Deterministic scoring engine", "Pytest coverage"],
+    items: ["FastAPI service", "Pydantic contracts", "PyTorch proof signal model", "Deterministic scoring engine"],
     icon: Server
   },
   {
@@ -179,10 +192,16 @@ function App() {
   const [artifacts, setArtifacts] = useState<Artifacts | null>(null);
   const [coachResult, setCoachResult] = useState<Coach | null>(null);
   const [targetRole, setTargetRole] = useState("full-stack developer");
+  const [jobDescription, setJobDescription] = useState(sampleJobDescription);
+  const [jobFit, setJobFit] = useState<JobFit | null>(null);
+  const [mlText, setMlText] = useState(sampleLog.split("\n\n")[0]);
+  const [mlScore, setMlScore] = useState<MLScore | null>(null);
+  const [mlBatchScore, setMlBatchScore] = useState<MLBatchScore | null>(null);
   const queryClient = useQueryClient();
 
   const dashboard = useQuery({ queryKey: ["dashboard"], queryFn: api.dashboard });
   const cards = useQuery({ queryKey: ["cards"], queryFn: api.cards });
+  const dataset = useQuery({ queryKey: ["dataset"], queryFn: api.dataset });
 
   const importMutation = useMutation({
     mutationFn: (rawText: string) => api.importLogs(rawText, 18),
@@ -194,6 +213,7 @@ function App() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["cards"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["dataset"] });
     }
   });
 
@@ -202,9 +222,13 @@ function App() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["cards"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["dataset"] });
       setClaimAudit(null);
       setArtifacts(null);
       setCoachResult(null);
+      setJobFit(null);
+      setMlScore(null);
+      setMlBatchScore(null);
     }
   });
 
@@ -223,8 +247,42 @@ function App() {
     onSuccess: setCoachResult
   });
 
+  const jobFitMutation = useMutation({
+    mutationFn: () => api.jobFit(jobDescription),
+    onSuccess: setJobFit
+  });
+
+  const mlScoreMutation = useMutation({
+    mutationFn: () => api.mlScore(mlText),
+    onSuccess: setMlScore
+  });
+
+  const mlCardsMutation = useMutation({
+    mutationFn: () => api.mlCards(),
+    onSuccess: setMlBatchScore
+  });
+
+  const labelMutation = useMutation({
+    mutationFn: (payload: { card_id?: number | null; raw_text: string; label: string }) => api.saveLabel(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["dataset"] });
+    }
+  });
+
+  const trainMutation = useMutation({
+    mutationFn: () => api.trainMlModel(160, true),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["dataset"] });
+      setMlScore(null);
+      setMlBatchScore(null);
+    }
+  });
+
   const savedCards = cards.data ?? [];
   const dashboardData = dashboard.data;
+  const handleLabel = (card: ProofCard, label: string) => {
+    labelMutation.mutate({ card_id: card.id ?? null, raw_text: card.raw_text, label });
+  };
 
   return (
     <div className="site-shell">
@@ -262,15 +320,13 @@ function App() {
 
             <WorkspaceNav view={view} setView={setView} />
 
-            <AnimatePresence mode="wait">
-              <motion.section
-                key={view}
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.22 }}
-                className="mt-5"
-              >
+            <motion.section
+              key={view}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22 }}
+              className="mt-5"
+            >
                 {view === "command" && (
                   <CommandCenter dashboard={dashboardData} cards={savedCards} loading={dashboard.isLoading} />
                 )}
@@ -284,9 +340,13 @@ function App() {
                     onSample={() => setImportText(sampleLog)}
                     onImport={() => importMutation.mutate(importText)}
                     onSave={(selected) => saveMutation.mutate(selected)}
+                    onLabel={handleLabel}
+                    labeling={labelMutation.isPending}
                   />
                 )}
-                {view === "cards" && <ProofCards cards={savedCards} loading={cards.isLoading} />}
+                {view === "cards" && (
+                  <ProofCards cards={savedCards} loading={cards.isLoading} onLabel={handleLabel} labeling={labelMutation.isPending} />
+                )}
                 {view === "coach" && (
                   <CoachPanel
                     targetRole={targetRole}
@@ -295,6 +355,37 @@ function App() {
                     loading={coachMutation.isPending}
                     onRun={() => coachMutation.mutate()}
                     dashboard={dashboardData}
+                  />
+                )}
+                {view === "jobfit" && (
+                  <JobFitPanel
+                    jobDescription={jobDescription}
+                    setJobDescription={setJobDescription}
+                    result={jobFit}
+                    loading={jobFitMutation.isPending}
+                    onSample={() => setJobDescription(sampleJobDescription)}
+                    onAnalyze={() => jobFitMutation.mutate()}
+                  />
+                )}
+                {view === "ml" && (
+                  <MLLabPanel
+                    text={mlText}
+                    setText={setMlText}
+                    score={mlScore}
+                    batchScore={mlBatchScore}
+                    scoring={mlScoreMutation.isPending}
+                    scoringCards={mlCardsMutation.isPending}
+                    onScore={() => mlScoreMutation.mutate()}
+                    onScoreCards={() => mlCardsMutation.mutate()}
+                  />
+                )}
+                {view === "dataset" && (
+                  <DatasetStudioPanel
+                    dataset={dataset.data}
+                    loading={dataset.isLoading}
+                    training={trainMutation.isPending}
+                    error={trainMutation.error instanceof Error ? trainMutation.error.message : null}
+                    onTrain={() => trainMutation.mutate()}
                   />
                 )}
                 {view === "audit" && (
@@ -313,8 +404,7 @@ function App() {
                     onGenerate={() => artifactMutation.mutate()}
                   />
                 )}
-              </motion.section>
-            </AnimatePresence>
+            </motion.section>
           </div>
         </section>
       </main>
@@ -655,6 +745,36 @@ function Metric({ label, value, sub }: { label: string; value: string | number; 
   );
 }
 
+function SignalGroup({
+  title,
+  items,
+  tone
+}: {
+  title: string;
+  items: string[];
+  tone: "blue" | "emerald" | "slate";
+}) {
+  const toneClass = {
+    blue: "bg-blue-50 text-blue-700",
+    emerald: "bg-emerald-50 text-emerald-700",
+    slate: "bg-slate-100 text-slate-700"
+  }[tone];
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-3">
+      <div className="text-xs font-semibold uppercase text-slate-500">{title}</div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {items.length === 0 && <span className="text-sm text-muted">No clear signal detected.</span>}
+        {items.map((item) => (
+          <span key={item} className={clsx("rounded-full px-2 py-1 text-xs", toneClass)}>
+            {item}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function CommandCenter({
   dashboard,
   cards,
@@ -754,7 +874,9 @@ function ImportLogs({
   saving,
   onSample,
   onImport,
-  onSave
+  onSave,
+  onLabel,
+  labeling
 }: {
   text: string;
   setText: (value: string) => void;
@@ -764,6 +886,8 @@ function ImportLogs({
   onSample: () => void;
   onImport: () => void;
   onSave: (cards: ProofCard[]) => void;
+  onLabel: (card: ProofCard, label: string) => void;
+  labeling: boolean;
 }) {
   const [selectedIndexes, setSelectedIndexes] = useState<Set<number>>(new Set());
   const cards = result?.cards ?? [];
@@ -847,7 +971,7 @@ function ImportLogs({
                     selectedIndexes.has(index) ? "border-blue-500 ring-2 ring-blue-100" : "border-slate-200"
                   )}
                 >
-                  <ProofCardContent card={card} />
+                  <ProofCardContent card={card} onLabel={onLabel} labeling={labeling} />
                 </motion.button>
               ))}
             </div>
@@ -858,7 +982,17 @@ function ImportLogs({
   );
 }
 
-function ProofCards({ cards, loading }: { cards: ProofCard[]; loading: boolean }) {
+function ProofCards({
+  cards,
+  loading,
+  onLabel,
+  labeling
+}: {
+  cards: ProofCard[];
+  loading: boolean;
+  onLabel: (card: ProofCard, label: string) => void;
+  labeling: boolean;
+}) {
   if (loading) return <LoadingPanel label="Loading proof cards" />;
   return (
     <Panel title="Proof Card Library" icon={Layers3}>
@@ -866,7 +1000,7 @@ function ProofCards({ cards, loading }: { cards: ProofCard[]; loading: boolean }
       <div className="grid gap-4 xl:grid-cols-2">
         {cards.map((card) => (
           <motion.div key={card.id ?? card.title} layout className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-            <ProofCardContent card={card} />
+            <ProofCardContent card={card} onLabel={onLabel} labeling={labeling} />
           </motion.div>
         ))}
       </div>
@@ -985,6 +1119,393 @@ function CoachPanel({
       <Panel title="Practice Questions" icon={SearchCheck}>
         <ListBlock title="Questions" items={coach?.practice_questions ?? []} />
         {!coach && <EmptyState text="Run the coach to generate practice questions from your current proof base." />}
+      </Panel>
+    </div>
+  );
+}
+
+function JobFitPanel({
+  jobDescription,
+  setJobDescription,
+  result,
+  loading,
+  onSample,
+  onAnalyze
+}: {
+  jobDescription: string;
+  setJobDescription: (value: string) => void;
+  result: JobFit | null;
+  loading: boolean;
+  onSample: () => void;
+  onAnalyze: () => void;
+}) {
+  return (
+    <div className="grid gap-5">
+      <div className="grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
+        <Panel title="Job Description" icon={Target}>
+          <textarea
+            data-testid="job-fit-description"
+            value={jobDescription}
+            onChange={(event) => setJobDescription(event.target.value)}
+            className="h-[340px] w-full resize-none rounded-lg border border-slate-200 bg-white p-4 text-sm leading-6 shadow-inner transition focus:border-blue-500"
+            placeholder="Paste one job description here..."
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <ActionButton testId="analyze-job-fit" onClick={onAnalyze} loading={loading} icon={Target}>
+              Analyze job fit
+            </ActionButton>
+            <button
+              onClick={onSample}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 transition hover:bg-slate-50"
+            >
+              <ClipboardList size={16} />
+              Use sample JD
+            </button>
+          </div>
+          <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm leading-6 text-muted">
+            Job Fit uses saved proof cards only. If a claim is not backed by evidence, it appears as a gap instead of becoming a fake resume bullet.
+          </div>
+        </Panel>
+
+        <Panel title="Fit Snapshot" icon={Gauge}>
+          {!result && <EmptyState text="Analyze a job description to see fit score, role signals, missing proof, and grounded application assets." />}
+          {result && (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Metric label="Fit Score" value={`${result.fit_score}/100`} sub={result.readiness_level} />
+                <Metric label="Role" value={result.detected_role} sub="Detected target" />
+                <Metric label="Evidence" value={result.matched_evidence.length} sub="Matched cards" />
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <SignalGroup title="Required skills" items={result.required_skills} tone="blue" />
+                <SignalGroup title="Required tools" items={result.required_tools} tone="emerald" />
+              </div>
+
+              <SignalGroup title="Keyword signals" items={result.keyword_signals} tone="slate" />
+              <ListBlock title="Weak claims to avoid" items={result.weak_claims} tone="risk" />
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      {result && (
+        <>
+          <Panel title="Matched Evidence" icon={Layers3}>
+            {result.matched_evidence.length === 0 && <EmptyState text="No saved proof card strongly matches this job yet." />}
+            <div className="grid gap-3 lg:grid-cols-2">
+              {result.matched_evidence.map((card) => (
+                <div key={`${card.card_id ?? card.title}-${card.match_score}`} className="rounded-lg border border-slate-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold text-ink">{card.title}</h3>
+                      <p className="mt-1 text-sm leading-6 text-muted">{card.resume_bullet}</p>
+                    </div>
+                    <span className={clsx("rounded-full border px-2.5 py-1 text-xs font-medium", strengthTone(card.match_score))}>
+                      {card.match_score}/100 match
+                    </span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {card.matched_signals.map((signal) => (
+                      <span key={signal} className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">
+                        {signal}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
+            <Panel title="Proof Gaps" icon={SearchCheck}>
+              {result.missing_requirements.length === 0 && <EmptyState text="No major requirement gap found from saved proof." />}
+              <div className="space-y-3">
+                {result.missing_requirements.map((gap) => (
+                  <div key={`${gap.kind}-${gap.requirement}`} className="rounded-lg border border-slate-200 bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-ink">{gap.requirement}</div>
+                      <span
+                        className={clsx(
+                          "rounded-full px-2.5 py-1 text-xs font-medium",
+                          gap.severity === "High" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"
+                        )}
+                      >
+                        {gap.severity} {gap.kind}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm leading-6 text-muted">{gap.reason}</p>
+                    <p className="mt-2 text-sm leading-6 text-slate-700">{gap.proof_action}</p>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+
+            <Panel title="7-Day Proof Sprint" icon={Route}>
+              <ListBlock title="Actions" items={result.seven_day_sprint} />
+            </Panel>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
+            <Panel title="Tailored Resume Bullets" icon={FileCheck2}>
+              <ListBlock title="Use only if true" items={result.tailored_resume_bullets} />
+              {result.tailored_resume_bullets.length === 0 && <EmptyState text="No defensible tailored bullet yet. Fill the proof gaps first." />}
+            </Panel>
+
+            <Panel title="Interview Defense" icon={MessageSquareQuote}>
+              <ListBlock title="Focus stories" items={result.interview_focus} />
+            </Panel>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MLLabPanel({
+  text,
+  setText,
+  score,
+  batchScore,
+  scoring,
+  scoringCards,
+  onScore,
+  onScoreCards
+}: {
+  text: string;
+  setText: (value: string) => void;
+  score: MLScore | null;
+  batchScore: MLBatchScore | null;
+  scoring: boolean;
+  scoringCards: boolean;
+  onScore: () => void;
+  onScoreCards: () => void;
+}) {
+  const metrics = score?.training_metrics ?? batchScore?.training_metrics;
+  return (
+    <div className="grid gap-5">
+      <div className="grid gap-5 lg:grid-cols-[0.88fr_1.12fr]">
+        <Panel title="PyTorch Proof Model" icon={Brain}>
+          <textarea
+            data-testid="ml-textarea"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            className="h-[260px] w-full resize-none rounded-lg border border-slate-200 bg-white p-4 text-sm leading-6 shadow-inner transition focus:border-blue-500"
+            placeholder="Paste one proof card, resume bullet, or EOD moment..."
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <ActionButton testId="score-ml-text" onClick={onScore} loading={scoring} icon={Brain}>
+              Score text with PyTorch
+            </ActionButton>
+            <button
+              data-testid="score-ml-cards"
+              onClick={onScoreCards}
+              disabled={scoringCards}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {scoringCards ? <Loader2 size={16} className="animate-spin" /> : <Layers3 size={16} />}
+              Score saved cards
+            </button>
+          </div>
+          <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm leading-6 text-muted">
+            This trains a small neural network on engineered proof signals, then compares model output with the deterministic proof score.
+          </div>
+        </Panel>
+
+        <Panel title="ML Verdict" icon={Gauge}>
+          {!score && <EmptyState text="Run the PyTorch scorer to see ML score, class confidence, probabilities, and signal breakdown." />}
+          {score && (
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Metric label="ML Score" value={`${score.ml_score}/100`} sub={score.ml_category} />
+                <Metric label="Rule Score" value={`${score.rule_score}/100`} sub={score.rule_level} />
+                <Metric label="Confidence" value={`${Math.round(score.confidence * 100)}%`} sub={score.model_version} />
+              </div>
+
+              <div>
+                <h3 className="mb-2 font-semibold">Class Probabilities</h3>
+                <div className="space-y-2">
+                  {Object.entries(score.probabilities).map(([label, value]) => (
+                    <div key={label} className="grid grid-cols-[92px_1fr_48px] items-center gap-3 text-sm">
+                      <span>{label}</span>
+                      <div className="h-2 rounded-full bg-slate-100">
+                        <div className="h-2 rounded-full bg-emerald-500" style={{ width: `${Math.round(value * 100)}%` }} />
+                      </div>
+                      <span className="text-right text-muted">{Math.round(value * 100)}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="mb-2 font-semibold">Feature Signals</h3>
+                <div className="grid gap-2 md:grid-cols-2">
+                  {score.features.map((feature) => (
+                    <div key={feature.name} className="rounded-lg border border-slate-200 bg-white p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium">{feature.name.replace(/_/g, " ")}</span>
+                        <span className="text-sm text-muted">{Math.round(feature.value * 100)}%</span>
+                      </div>
+                      <div className="mt-2 h-1.5 rounded-full bg-slate-100">
+                        <div className="h-1.5 rounded-full bg-blue-500" style={{ width: `${Math.round(feature.value * 100)}%` }} />
+                      </div>
+                      <p className="mt-2 text-xs leading-5 text-muted">{feature.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <ListBlock title="ML Suggestions" items={score.suggestions} />
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      {metrics && (
+        <div className="grid gap-3 md:grid-cols-4">
+          <Metric label="Training Epochs" value={metrics.epochs} />
+          <Metric label="Train Loss" value={metrics.train_loss} />
+          <Metric label="Test Loss" value={metrics.test_loss} />
+          <Metric label="Test Accuracy" value={`${metrics.test_accuracy}%`} />
+        </div>
+      )}
+
+      <Panel title="Saved Card ML Scores" icon={Layers3}>
+        {!batchScore && <EmptyState text="Score saved cards to compare rule score with the PyTorch model for every proof card." />}
+        {batchScore && (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {batchScore.cards.map((card) => (
+              <div key={`${card.card_id ?? card.title}-${card.title}`} className="rounded-lg border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold text-ink">{card.title}</h3>
+                    <p className="mt-1 text-sm text-muted">
+                      ML: {card.ml_score}/100 {card.ml_category} | Rule: {card.rule_score}/100
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs text-emerald-700">
+                    {Math.round(card.confidence * 100)}% confidence
+                  </span>
+                </div>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <div className="text-xs font-semibold uppercase text-slate-500">Strong signals</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {card.strongest_signals.map((signal) => (
+                        <span key={signal} className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">
+                          {signal.replace(/_/g, " ")}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-amber-50 p-3">
+                    <div className="text-xs font-semibold uppercase text-amber-800">Weak signals</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {card.weakest_signals.map((signal) => (
+                        <span key={signal} className="rounded-full bg-white px-2 py-1 text-xs text-amber-800">
+                          {signal.replace(/_/g, " ")}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+function DatasetStudioPanel({
+  dataset,
+  loading,
+  training,
+  error,
+  onTrain
+}: {
+  dataset: Awaited<ReturnType<typeof api.dataset>> | undefined;
+  loading: boolean;
+  training: boolean;
+  error: string | null;
+  onTrain: () => void;
+}) {
+  if (loading) return <LoadingPanel label="Loading dataset studio" />;
+
+  const metrics = dataset?.training_metrics;
+  const distribution = dataset?.class_distribution ?? [];
+  const labels = dataset?.labels ?? [];
+
+  return (
+    <div className="grid gap-5">
+      <div className="grid gap-3 md:grid-cols-4">
+        <Metric label="Labels" value={dataset?.total_labels ?? 0} sub={dataset?.training_ready ? "Training ready" : "Needs more feedback"} />
+        <Metric label="Artifact" value={dataset?.model_artifact_exists ? "Saved" : "Synthetic"} sub={dataset?.last_trained_at ?? "No feedback run yet"} />
+        <Metric label="Epochs" value={metrics?.epochs ?? 0} sub="Last feedback model" />
+        <Metric label="Accuracy" value={metrics ? `${metrics.test_accuracy}%` : "N/A"} sub="Validation split" />
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[0.92fr_1.08fr]">
+        <Panel title="Dataset Health" icon={Database}>
+          <div className="space-y-3">
+            {distribution.map((row) => {
+              const label = String(row.label);
+              const count = Number(row.count ?? 0);
+              const share = Number(row.share ?? 0);
+              return (
+                <div key={label} className="grid grid-cols-[112px_1fr_46px] items-center gap-3 text-sm">
+                  <span className="font-medium text-slate-700">{label}</span>
+                  <div className="h-2 rounded-full bg-slate-100">
+                    <div className="h-2 rounded-full bg-blue-500" style={{ width: `${share}%` }} />
+                  </div>
+                  <span className="text-right text-muted">{count}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button
+              data-testid="train-ml-model"
+              onClick={onTrain}
+              disabled={training || !dataset?.training_ready}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {training ? <Loader2 size={16} className="animate-spin" /> : <Brain size={16} />}
+              Train feedback model
+            </button>
+            <span className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-muted">
+              PyTorch artifact persists under backend data
+            </span>
+          </div>
+
+          {error && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
+        </Panel>
+
+        <Panel title="Recommendations" icon={Target}>
+          <ListBlock title="Next dataset moves" items={dataset?.recommendations ?? []} />
+          {dataset?.model_artifact_path && (
+            <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-muted">
+              {dataset.model_artifact_path}
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      <Panel title="Recent Feedback Labels" icon={Check}>
+        {labels.length === 0 && <EmptyState text="Label proof cards as Strong, Usable, Needs detail, Vague, or Wrong extraction to build a training set." />}
+        <div className="grid gap-3 lg:grid-cols-2">
+          {labels.map((label) => (
+            <div key={label.id ?? `${label.label}-${label.raw_text}`} className="rounded-lg border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">{label.label}</span>
+                <span className="text-xs text-muted">{label.created_at ?? "Just now"}</span>
+              </div>
+              <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-700">{label.raw_text}</p>
+            </div>
+          ))}
+        </div>
       </Panel>
     </div>
   );
@@ -1138,7 +1659,15 @@ function ActionButton({
   );
 }
 
-function ProofCardContent({ card }: { card: ProofCard }) {
+function ProofCardContent({
+  card,
+  onLabel,
+  labeling = false
+}: {
+  card: ProofCard;
+  onLabel?: (card: ProofCard, label: string) => void;
+  labeling?: boolean;
+}) {
   return (
     <div>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1168,6 +1697,27 @@ function ProofCardContent({ card }: { card: ProofCard }) {
         ))}
       </div>
       <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm leading-6 text-slate-700">{card.resume_bullet}</div>
+      {onLabel && (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+          <div className="mb-2 text-xs font-semibold uppercase text-slate-500">Feedback label</div>
+          <div className="flex flex-wrap gap-2">
+            {feedbackLabels.map((label) => (
+              <button
+                key={label}
+                type="button"
+                disabled={labeling}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onLabel(card, label);
+                }}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {card.missing_evidence.length > 0 && (
         <div className="mt-2 text-xs text-amber-700">Missing: {card.missing_evidence.join(", ")}</div>
       )}
