@@ -147,3 +147,5 @@ npm run build
 - Add semantic embeddings for stronger matching
 - Add role-specific scoring profiles
 - Add export to PDF, DOCX, and LinkedIn-ready formats
+
+<!-- repository-refresh: 2026-06-29 | preserved-order-rank: 004/71 -->
