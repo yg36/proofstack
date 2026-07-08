@@ -149,3 +149,8 @@ npm run build
 - Add export to PDF, DOCX, and LinkedIn-ready formats
 
 <!-- repository-refresh: 2026-06-29 | preserved-order-rank: 004/71 -->
+
+<!-- github-activity-refresh:start -->
+repo: proofstack
+refreshed_at: 2026-07-08T06:40:45.993Z
+<!-- github-activity-refresh:end -->
